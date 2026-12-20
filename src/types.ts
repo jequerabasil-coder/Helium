@@ -1,6 +1,12 @@
 export type TabKey = 'board' | 'approvals' | 'agents' | 'vps';
 
-export type TaskStatus = 'queued' | 'running' | 'needs_approval' | 'done' | 'paused';
+export type TaskStatus =
+  | 'queued'
+  | 'needs_plan'
+  | 'running'
+  | 'needs_approval'
+  | 'done'
+  | 'paused';
 
 export type RiskLevel = 'rendah' | 'sedang' | 'tinggi';
 
@@ -60,6 +66,22 @@ export interface PendingApproval {
   riskLevel: RiskLevel;
 }
 
+export interface Checkpoint {
+  id: string;
+  label: string;
+  createdAt: number;
+  diffs: FileDiff[];
+  summary: string;
+}
+
+export interface SecretItem {
+  id: string;
+  keyName: string;
+  maskedHint: string;
+  allowedAgentIds: string[];
+  updatedAt: number;
+}
+
 export interface Agent {
   id: string;
   name: string;
@@ -75,6 +97,9 @@ export interface Agent {
   avatarUrl?: string;
   avatarStyle?: AvatarStyle;
   avatarShape?: AvatarShape;
+  isSleeping: boolean;
+  dailyTokenLimit: number;
+  tokensUsedToday: number;
 }
 
 export interface AgentRecipe {
@@ -106,6 +131,10 @@ export interface AgentTask {
   nodes: SessionNode[];
   diffs: FileDiff[];
   pendingApproval?: PendingApproval;
+  pendingPlan?: string[];
+  checkpoints: Checkpoint[];
+  requirePlanFirst: boolean;
+  tokensUsed: number;
   durationSec: number;
   scriptCursor: number;
 }
@@ -123,10 +152,14 @@ export interface VpsSettings {
   vpsConnected: boolean;
   pairingCode?: string;
   apiProvider?: string;
+  autoSleepMinutes: number;
+  budgetStopEnabled: boolean;
+  defaultRequirePlan: boolean;
 }
 
 export interface AppState {
   agents: Agent[];
   tasks: AgentTask[];
+  secrets: SecretItem[];
   vps: VpsSettings;
 }

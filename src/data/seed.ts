@@ -157,7 +157,27 @@ export const INITIAL_VPS: VpsSettings = {
   setupComplete: false,
   vpsConnected: false,
   apiProvider: 'Gemini API',
+  autoSleepMinutes: 10,
+  budgetStopEnabled: true,
+  defaultRequirePlan: true,
 };
+
+export const INITIAL_SECRETS = [
+  {
+    id: 'sec-gemini',
+    keyName: 'GEMINI_API_KEY',
+    maskedHint: 'AIza••••••9f2K',
+    allowedAgentIds: ['ag-coder', 'ag-ui', 'ag-reviewer'],
+    updatedAt: Date.now() - 86_400_000,
+  },
+  {
+    id: 'sec-tg',
+    keyName: 'TELEGRAM_BOT_TOKEN',
+    maskedHint: '7412••••••x8Qp',
+    allowedAgentIds: ['ag-devops'],
+    updatedAt: Date.now() - 43_200_000,
+  },
+];
 
 export const INITIAL_AGENTS: Agent[] = [
   {
@@ -174,6 +194,9 @@ export const INITIAL_AGENTS: Agent[] = [
     memoryMd: AGENT_RECIPES[1].memoryMd,
     avatarStyle: 'berry',
     avatarShape: 'circle',
+    isSleeping: false,
+    dailyTokenLimit: 180_000,
+    tokensUsedToday: 68_400,
   },
   {
     id: 'ag-ui',
@@ -189,6 +212,9 @@ export const INITIAL_AGENTS: Agent[] = [
     memoryMd: AGENT_RECIPES[3].memoryMd,
     avatarStyle: 'cobalt',
     avatarShape: 'diamond',
+    isSleeping: false,
+    dailyTokenLimit: 150_000,
+    tokensUsedToday: 44_200,
   },
   {
     id: 'ag-devops',
@@ -204,6 +230,9 @@ export const INITIAL_AGENTS: Agent[] = [
     memoryMd: AGENT_RECIPES[2].memoryMd,
     avatarStyle: 'sage',
     avatarShape: 'rounded',
+    isSleeping: false,
+    dailyTokenLimit: 120_000,
+    tokensUsedToday: 29_500,
   },
   {
     id: 'ag-reviewer',
@@ -219,6 +248,9 @@ export const INITIAL_AGENTS: Agent[] = [
     memoryMd: DEFAULT_MEMORY_TEMPLATE,
     avatarStyle: 'plum',
     avatarShape: 'circle',
+    isSleeping: true,
+    dailyTokenLimit: 100_000,
+    tokensUsedToday: 18_200,
   },
 ];
 
@@ -317,6 +349,17 @@ export function createInitialTasks(): AgentTask[] {
           ],
         },
       ],
+      checkpoints: [
+        {
+          id: 'cp-1-0',
+          label: 'Titik awal sebelum edit webhook',
+          createdAt: minutesAgo(14),
+          diffs: [],
+          summary: 'Kondisi file bersih sebelum perubahan HMAC & idempotency.',
+        },
+      ],
+      requirePlanFirst: true,
+      tokensUsed: 18_400,
       durationSec: 215,
       scriptCursor: 0,
     },
@@ -387,6 +430,17 @@ export function createInitialTasks(): AgentTask[] {
           ],
         },
       ],
+      checkpoints: [
+        {
+          id: 'cp-2-0',
+          label: 'Backup config Nginx awal',
+          createdAt: minutesAgo(9),
+          diffs: [],
+          summary: 'Config api.warung.id sebelum kompresi diubah.',
+        },
+      ],
+      requirePlanFirst: true,
+      tokensUsed: 9_600,
       durationSec: 124,
       scriptCursor: 0,
     },
@@ -434,6 +488,17 @@ export function createInitialTasks(): AgentTask[] {
           ],
         },
       ],
+      checkpoints: [
+        {
+          id: 'cp-3-0',
+          label: 'Titik awal CartSheet.tsx',
+          createdAt: minutesAgo(6),
+          diffs: [],
+          summary: 'Kondisi tampilan sebelum ditambah padding safe-area.',
+        },
+      ],
+      requirePlanFirst: true,
+      tokensUsed: 12_200,
       durationSec: 86,
       scriptCursor: 0,
     },
@@ -471,6 +536,9 @@ export function createInitialTasks(): AgentTask[] {
         },
       ],
       diffs: [],
+      checkpoints: [],
+      requirePlanFirst: true,
+      tokensUsed: 7_400,
       durationSec: 52,
       scriptCursor: 0,
     },
@@ -479,11 +547,11 @@ export function createInitialTasks(): AgentTask[] {
       agentId: 'ag-coder',
       title: 'Tambah endpoint ringkasan omzet harian',
       prompt: 'Buat GET /api/reports/today dengan zona waktu Asia/Jakarta.',
-      status: 'queued',
+      status: 'needs_plan',
       progress: 0,
-      currentStepLabel: 'Antre · menunggu slot atau klik Jalankan',
+      currentStepLabel: 'Menunggu persetujuan rencana 3 poin',
       createdAt: minutesAgo(3),
-      updatedAt: minutesAgo(3),
+      updatedAt: minutesAgo(1),
       activeBranchId: 'br-main-5',
       branches: [{ id: 'br-main-5', label: 'Utama', createdAt: minutesAgo(3) }],
       nodes: [
@@ -497,7 +565,15 @@ export function createInitialTasks(): AgentTask[] {
           timestamp: minutesAgo(3),
         },
       ],
+      pendingPlan: [
+        'Tambah route GET /api/reports/today di src/routes/reports.ts (tanpa ubah tabel database).',
+        'Risiko rendah: hanya query baca, difilter zona waktu Asia/Jakarta agar tidak selisih jam.',
+        'Perkiraan 2 langkah kerja lalu kirim hasil diff untuk dicek sebelum commit.',
+      ],
       diffs: [],
+      checkpoints: [],
+      requirePlanFirst: true,
+      tokensUsed: 1_200,
       durationSec: 0,
       scriptCursor: 0,
     },
@@ -555,6 +631,17 @@ export function createInitialTasks(): AgentTask[] {
           ],
         },
       ],
+      checkpoints: [
+        {
+          id: 'cp-6-0',
+          label: 'Sebelum ubah ecosystem.config.cjs',
+          createdAt: minutesAgo(46),
+          diffs: [],
+          summary: 'Kondisi config PM2 awal sebelum rotasi log aktif.',
+        },
+      ],
+      requirePlanFirst: false,
+      tokensUsed: 14_300,
       durationSec: 194,
       scriptCursor: 99,
     },
@@ -565,6 +652,7 @@ export function createInitialState(): AppState {
   return {
     agents: [],
     tasks: [],
+    secrets: [],
     vps: INITIAL_VPS,
   };
 }
@@ -573,6 +661,7 @@ export function createDemoState(): AppState {
   return {
     agents: INITIAL_AGENTS,
     tasks: createInitialTasks(),
+    secrets: INITIAL_SECRETS,
     vps: {
       ...INITIAL_VPS,
       setupComplete: true,

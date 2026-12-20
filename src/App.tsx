@@ -26,6 +26,8 @@ export default function App() {
     metrics,
     toast,
     createTask,
+    approvePlan,
+    restoreCheckpoint,
     approveTask,
     rejectTask,
     toggleTaskRun,
@@ -35,8 +37,13 @@ export default function App() {
     deleteTask,
     addAgent,
     updateAgent,
+    toggleAgentSleep,
     toggleAgentEnabled,
     updateAgentModel,
+    addSecret,
+    toggleSecretAgent,
+    deleteSecret,
+    resetDailyTokens,
     updateVps,
     connectVps,
     startWithoutVps,
@@ -83,7 +90,7 @@ export default function App() {
       key: 'approvals',
       label: 'Izin',
       icon: ShieldAlert,
-      count: metrics.approvalsCount > 0 ? metrics.approvalsCount : undefined,
+      count: metrics.inboxCount > 0 ? metrics.inboxCount : undefined,
     },
     { key: 'agents', label: 'Profil', icon: Bot },
     { key: 'vps', label: 'VPS', icon: Server },
@@ -228,6 +235,7 @@ export default function App() {
                 selectedTaskId={selectedTaskId}
                 onSelectTask={(id) => setSelectedTaskId(id)}
                 onApprove={(id) => approveTask(id)}
+                onApprovePlan={(id) => approvePlan(id)}
                 onReject={(id) => rejectTask(id)}
                 onToggleRun={toggleTaskRun}
                 onOpenNewTask={(agentId) => openNewTask(agentId)}
@@ -240,6 +248,7 @@ export default function App() {
               agents={state.agents}
               tasks={state.tasks}
               onApprove={approveTask}
+              onApprovePlan={approvePlan}
               onReject={rejectTask}
               onSelectTask={(id) => setSelectedTaskId(id)}
               onGoBoard={() => setActiveTab('board')}
@@ -255,6 +264,7 @@ export default function App() {
               onAddAgent={addAgent}
               onUpdateAgent={updateAgent}
               onToggleEnabled={toggleAgentEnabled}
+              onToggleSleep={toggleAgentSleep}
               onUpdateModel={updateAgentModel}
               onLaunchForAgent={(agentId) => openNewTask(agentId)}
               onOpenFiles={(agentId) => setFilesAgentId(agentId)}
@@ -265,9 +275,22 @@ export default function App() {
           {activeTab === 'vps' && (
             <VpsView
               vps={state.vps}
+              agents={state.agents}
+              secrets={state.secrets}
               avgPerAgentMb={metrics.avgPerAgentMb}
               runningCount={metrics.runningCount}
+              savedRamMb={metrics.savedRamMb}
+              sleepingCount={metrics.sleepingCount}
+              totalTokensToday={metrics.totalTokensToday}
+              totalTokenLimit={metrics.totalTokenLimit}
               onUpdateVps={updateVps}
+              onUpdateAgentLimit={(agentId, limit) =>
+                updateAgent(agentId, { dailyTokenLimit: limit }, 'Batas token harian disimpan')
+              }
+              onResetDailyTokens={resetDailyTokens}
+              onAddSecret={addSecret}
+              onToggleSecretAgent={toggleSecretAgent}
+              onDeleteSecret={deleteSecret}
               onLoadDemo={() => {
                 loadDemoData();
                 setActiveTab('board');
@@ -325,6 +348,8 @@ export default function App() {
         agent={selectedAgent}
         onClose={() => setSelectedTaskId(null)}
         onApprove={approveTask}
+        onApprovePlan={approvePlan}
+        onRestoreCheckpoint={restoreCheckpoint}
         onReject={rejectTask}
         onToggleRun={toggleTaskRun}
         onSendFollowUp={sendFollowUp}
@@ -348,9 +373,10 @@ export default function App() {
         open={newTaskOpen}
         agents={state.agents}
         defaultAgentId={launchAgentId}
+        defaultRequirePlan={state.vps.defaultRequirePlan}
         onClose={() => setNewTaskOpen(false)}
-        onSubmit={(agentId, prompt, startNow) => {
-          const createdId = createTask(agentId, prompt, startNow);
+        onSubmit={(agentId, prompt, startNow, planFirst) => {
+          const createdId = createTask(agentId, prompt, startNow, planFirst);
           setActiveTab('board');
           if (createdId) {
             setSelectedTaskId(createdId);

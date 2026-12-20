@@ -9,14 +9,21 @@ interface NewTaskModalProps {
   open: boolean;
   agents: Agent[];
   defaultAgentId?: string;
+  defaultRequirePlan: boolean;
   onClose: () => void;
-  onSubmit: (agentId: string, prompt: string, startImmediately: boolean) => void;
+  onSubmit: (
+    agentId: string,
+    prompt: string,
+    startImmediately: boolean,
+    requirePlanFirst: boolean
+  ) => void;
 }
 
 export function NewTaskModal({
   open,
   agents,
   defaultAgentId,
+  defaultRequirePlan,
   onClose,
   onSubmit,
 }: NewTaskModalProps) {
@@ -24,6 +31,7 @@ export function NewTaskModal({
   const [agentId, setAgentId] = useState(defaultAgentId || enabledAgents[0]?.id || '');
   const [prompt, setPrompt] = useState('');
   const [startNow, setStartNow] = useState(true);
+  const [planFirst, setPlanFirst] = useState(defaultRequirePlan);
 
   const voice = useVoiceInput((transcript) => {
     setPrompt((prev) => (prev.trim() ? `${prev.trim()} ${transcript}` : transcript));
@@ -32,16 +40,17 @@ export function NewTaskModal({
   useEffect(() => {
     if (open) {
       setAgentId(defaultAgentId || enabledAgents[0]?.id || agents[0]?.id || '');
+      setPlanFirst(defaultRequirePlan);
       voice.clearNotice();
     }
-  }, [open, defaultAgentId]);
+  }, [open, defaultAgentId, defaultRequirePlan]);
 
   if (!open) return null;
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!prompt.trim() || !agentId) return;
-    onSubmit(agentId, prompt, startNow);
+    onSubmit(agentId, prompt, startNow, planFirst);
     setPrompt('');
     onClose();
   };
@@ -162,15 +171,26 @@ export function NewTaskModal({
             ))}
           </div>
 
-          <label className="flex min-h-[44px] cursor-pointer items-center gap-2.5 text-sm text-slate-700 dark:text-[#D3D6DD]">
-            <input
-              type="checkbox"
-              checked={startNow}
-              onChange={(e) => setStartNow(e.target.checked)}
-              className="h-4 w-4 rounded border-slate-300 accent-blue-600"
-            />
-            Langsung jalankan kalau slot VPS masih longgar
-          </label>
+          <div className="space-y-2">
+            <label className="flex min-h-[38px] cursor-pointer items-center gap-2.5 text-sm text-slate-700 dark:text-[#D3D6DD]">
+              <input
+                type="checkbox"
+                checked={planFirst}
+                onChange={(e) => setPlanFirst(e.target.checked)}
+                className="h-4 w-4 rounded border-slate-300 accent-blue-600"
+              />
+              Kirim rencana 3 poin dulu sebelum edit file
+            </label>
+            <label className="flex min-h-[38px] cursor-pointer items-center gap-2.5 text-sm text-slate-700 dark:text-[#D3D6DD]">
+              <input
+                type="checkbox"
+                checked={startNow}
+                onChange={(e) => setStartNow(e.target.checked)}
+                className="h-4 w-4 rounded border-slate-300 accent-blue-600"
+              />
+              Langsung jalankan kalau slot VPS masih longgar
+            </label>
+          </div>
 
           <div className="flex gap-2.5 pt-1">
             <button

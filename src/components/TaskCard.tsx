@@ -3,6 +3,7 @@ import type { Agent, AgentTask } from '../types';
 import {
   formatClockTime,
   formatDuration,
+  formatTokens,
   riskLabel,
   riskTextClass,
   statusLabel,
@@ -17,6 +18,7 @@ interface TaskCardProps {
   selected?: boolean;
   onSelect: (taskId: string) => void;
   onApprove: (taskId: string) => void;
+  onApprovePlan: (taskId: string) => void;
   onReject: (taskId: string) => void;
   onToggleRun: (taskId: string) => void;
 }
@@ -27,6 +29,7 @@ export function TaskCard({
   selected,
   onSelect,
   onApprove,
+  onApprovePlan,
   onReject,
   onToggleRun,
 }: TaskCardProps) {
@@ -74,6 +77,16 @@ export function TaskCard({
           </div>
         </div>
 
+        {task.status === 'needs_plan' && task.pendingPlan && (
+          <ol className="mt-3 space-y-1 rounded-xl border border-sky-200 bg-sky-50/70 px-3 py-2.5 text-xs text-slate-700 dark:border-sky-900/60 dark:bg-sky-950/25 dark:text-[#D3D6DD]">
+            {task.pendingPlan.slice(0, 3).map((pt, i) => (
+              <li key={i} className="leading-snug">
+                <span className="font-mono text-sky-700 dark:text-sky-400">{i + 1}.</span> {pt}
+              </li>
+            ))}
+          </ol>
+        )}
+
         {task.status === 'needs_approval' && task.pendingApproval && (
           <div className="mt-3 rounded-xl border border-amber-200 bg-amber-50/70 px-3 py-2.5 dark:border-amber-800/50 dark:bg-amber-950/25">
             <p className={`text-xs font-medium ${riskTextClass(task.pendingApproval.riskLevel)}`}>
@@ -100,21 +113,25 @@ export function TaskCard({
 
         <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500 dark:text-[#888C96]">
           <div className="flex min-w-0 items-center gap-1.5 tabular-nums truncate">
-            <span className="truncate font-mono text-[11px]">
-              {agent?.workspace.replace(/^~\/projects\//, '') ?? 'vps'}
-            </span>
-            {task.durationSec > 0 && (
+            {task.tokensUsed > 0 && (
               <>
+                <span className="font-mono text-[11px]">{formatTokens(task.tokensUsed)} tok</span>
                 <span aria-hidden="true">·</span>
-                <span>{formatDuration(task.durationSec)}</span>
               </>
             )}
+            {task.durationSec > 0 && <span>{formatDuration(task.durationSec)}</span>}
             {activeBranch && task.branches.length > 1 && (
               <>
                 <span aria-hidden="true">·</span>
                 <span className="truncate font-medium text-blue-700 dark:text-blue-400">
                   {activeBranch.label}
                 </span>
+              </>
+            )}
+            {task.checkpoints.length > 0 && (
+              <>
+                <span aria-hidden="true">·</span>
+                <span className="text-[11px]">{task.checkpoints.length} titik aman</span>
               </>
             )}
           </div>
@@ -126,6 +143,19 @@ export function TaskCard({
           )}
         </div>
       </button>
+
+      {task.status === 'needs_plan' && (
+        <div className="border-t border-slate-100 px-4 py-3 dark:border-[#24272F]">
+          <button
+            type="button"
+            onClick={() => onApprovePlan(task.id)}
+            className="flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-xl bg-blue-600 px-3 text-sm font-medium text-white transition-colors hover:bg-blue-500 active:scale-[0.98] whitespace-nowrap"
+          >
+            <Check className="h-4 w-4" aria-hidden="true" />
+            Setujui Rencana & Mulai
+          </button>
+        </div>
+      )}
 
       {task.status === 'needs_approval' && (
         <div className="grid grid-cols-2 gap-2 border-t border-slate-100 px-4 py-3 dark:border-[#24272F]">

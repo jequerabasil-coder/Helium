@@ -30,10 +30,18 @@ export function formatRamGb(mb: number): string {
   return `${(mb / 1024).toFixed(1)} GB`;
 }
 
+export function formatTokens(count: number): string {
+  if (count >= 1_000_000) return `${(count / 1_000_000).toFixed(1)}M`;
+  if (count >= 1_000) return `${Math.round(count / 1_000)}K`;
+  return String(count);
+}
+
 export function statusLabel(status: TaskStatus): string {
   switch (status) {
     case 'queued':
       return 'Antre';
+    case 'needs_plan':
+      return 'Cek Rencana';
     case 'running':
       return 'Berjalan';
     case 'needs_approval':
@@ -60,6 +68,8 @@ export function statusTextClass(status: TaskStatus): string {
   switch (status) {
     case 'needs_approval':
       return 'text-amber-700 dark:text-amber-400';
+    case 'needs_plan':
+      return 'text-sky-700 dark:text-sky-400';
     case 'running':
       return 'text-blue-700 dark:text-blue-400';
     case 'done':

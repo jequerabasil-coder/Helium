@@ -8,6 +8,7 @@ import {
   MicOff,
   Pause,
   Play,
+  RotateCcw,
   Send,
   Trash2,
   X,
@@ -33,6 +34,8 @@ interface TaskInspectorProps {
   agent?: Agent;
   onClose: () => void;
   onApprove: (taskId: string, editedCommand?: string) => void;
+  onApprovePlan: (taskId: string, editedNote?: string) => void;
+  onRestoreCheckpoint: (taskId: string, checkpointId: string) => void;
   onReject: (taskId: string) => void;
   onToggleRun: (taskId: string) => void;
   onSendFollowUp: (taskId: string, instruction: string) => void;
@@ -65,6 +68,8 @@ export function TaskInspector({
   agent,
   onClose,
   onApprove,
+  onApprovePlan,
+  onRestoreCheckpoint,
   onReject,
   onToggleRun,
   onSendFollowUp,
@@ -79,6 +84,7 @@ export function TaskInspector({
   const [editingCmd, setEditingCmd] = useState(false);
   const [cmdDraft, setCmdDraft] = useState('');
   const [expandedFiles, setExpandedFiles] = useState<Record<string, boolean>>({});
+  const [confirmCpId, setConfirmCpId] = useState<string | null>(null);
 
   const voice = useVoiceInput((text) => {
     setFollowUp((prev) => (prev.trim() ? `${prev.trim()} ${text}` : text));
@@ -89,6 +95,7 @@ export function TaskInspector({
     setForkNodeId(null);
     setForkPrompt('');
     setEditingCmd(false);
+    setConfirmCpId(null);
     setCmdDraft(task?.pendingApproval?.command ?? '');
     if (task?.diffs[0]) {
       setExpandedFiles({ [task.diffs[0].path]: true });
@@ -261,6 +268,35 @@ export function TaskInspector({
 
         {/* Scrollable body */}
         <div className="flex-1 overflow-y-auto px-5 py-4 space-y-4 pb-safe">
+          {task.status === 'needs_plan' && task.pendingPlan && (
+            <div className="rounded-2xl border border-sky-300 bg-sky-50/80 p-4 dark:border-sky-800/60 dark:bg-sky-950/25">
+              <p className="text-sm font-semibold text-slate-900 dark:text-[#F5F5F7]">
+                Rencana 3 Poin Sebelum Kerja
+              </p>
+              <p className="mt-0.5 text-xs text-slate-600 dark:text-[#9CA0AA]">
+                Cek dulu rencananya agar tidak salah arah dan hemat kuota token.
+              </p>
+              <ol className="mt-3 space-y-1.5 text-xs leading-relaxed text-slate-800 dark:text-[#D3D6DD]">
+                {task.pendingPlan.map((pt, i) => (
+                  <li key={i}>
+                    <span className="font-mono font-semibold text-sky-700 dark:text-sky-400">
+                      {i + 1}.
+                    </span>{' '}
+                    {pt}
+                  </li>
+                ))}
+              </ol>
+              <button
+                type="button"
+                onClick={() => onApprovePlan(task.id)}
+                className="mt-3.5 flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-xl bg-blue-600 px-4 text-sm font-medium text-white hover:bg-blue-500"
+              >
+                <Check className="h-4 w-4" aria-hidden="true" />
+                Setujui Rencana & Mulai
+              </button>
+            </div>
+          )}
+
           {task.status === 'needs_approval' && task.pendingApproval && (
             <div className="rounded-2xl border border-amber-300 bg-amber-50/80 p-4 dark:border-amber-800/60 dark:bg-amber-950/25">
               <div className="flex items-center justify-between gap-2">
@@ -423,7 +459,68 @@ export function TaskInspector({
           )}
 
           {subTab === 'diff' && (
-            <div className="space-y-3">
+            <div className="space-y-4">
+              {task.checkpoints.length > 0 && (
+                <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4 space-y-2.5 dark:border-[#262932] dark:bg-[#191B20]">
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="text-xs font-semibold text-slate-800 dark:text-[#E5E7EB]">
+                      Titik Aman (Undo 1-Tap)
+                    </p>
+                    <span className="text-[11px] text-slate-500 dark:text-[#8E929C]">
+                      {task.checkpoints.length} tersimpan
+                    </span>
+                  </div>
+                  {task.checkpoints.map((cp) => {
+                    const confirming = confirmCpId === cp.id;
+                    return (
+                      <div
+                        key={cp.id}
+                        className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-3 py-2.5 dark:border-[#2C303A] dark:bg-[#121316]"
+                      >
+                        <div className="min-w-0">
+                          <p className="truncate text-xs font-medium text-slate-800 dark:text-[#E5E7EB]">
+                            {cp.label}
+                          </p>
+                          <p className="truncate text-[11px] text-slate-500 dark:text-[#8E929C]">
+                            {cp.summary}
+                          </p>
+                        </div>
+                        {confirming ? (
+                          <div className="flex shrink-0 items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                onRestoreCheckpoint(task.id, cp.id);
+                                setConfirmCpId(null);
+                              }}
+                              className="min-h-[34px] rounded-lg bg-rose-600 px-2.5 text-xs font-medium text-white hover:bg-rose-500"
+                            >
+                              Ya, Pulihkan
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setConfirmCpId(null)}
+                              className="min-h-[34px] rounded-lg border border-slate-300 px-2 text-xs text-slate-600 dark:border-[#323640] dark:text-[#D3D6DD]"
+                            >
+                              Batal
+                            </button>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => setConfirmCpId(cp.id)}
+                            className="inline-flex min-h-[34px] shrink-0 items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-[#323640] dark:bg-[#1E2026] dark:text-[#E5E7EB]"
+                          >
+                            <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                            Kembalikan
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+
               {task.diffs.length === 0 ? (
                 <div className="rounded-2xl border border-dashed border-slate-300 px-4 py-10 text-center dark:border-[#2C2F38]">
                   <p className="text-sm font-medium text-slate-700 dark:text-[#E5E7EB]">

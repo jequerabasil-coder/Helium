@@ -1,7 +1,8 @@
 import { useState } from 'react';
 import { Check, Copy, Moon, RotateCcw, Sun } from 'lucide-react';
-import type { VpsSettings } from '../types';
+import type { Agent, SecretItem, VpsSettings } from '../types';
 import { formatRamGb } from '../utils/format';
+import { VaultBudgetSection } from './VaultBudgetSection';
 
 type BlueprintKey = 'daemon' | 'systemd' | 'tunnel' | 'telegram';
 
@@ -84,9 +85,20 @@ await fetch(\`https://api.telegram.org/bot\${process.env.TG_TOKEN}/sendMessage\`
 
 interface VpsViewProps {
   vps: VpsSettings;
+  agents: Agent[];
+  secrets: SecretItem[];
   avgPerAgentMb: number;
   runningCount: number;
+  savedRamMb: number;
+  sleepingCount: number;
+  totalTokensToday: number;
+  totalTokenLimit: number;
   onUpdateVps: (patch: Partial<VpsSettings>) => void;
+  onUpdateAgentLimit: (agentId: string, limit: number) => void;
+  onResetDailyTokens: () => void;
+  onAddSecret: (keyName: string, rawValue: string, allowedAgentIds: string[]) => void;
+  onToggleSecretAgent: (secretId: string, agentId: string) => void;
+  onDeleteSecret: (secretId: string) => void;
   onLoadDemo: () => void;
   onResetPrototype: () => void;
   onNotify: (msg: string) => void;
@@ -94,9 +106,20 @@ interface VpsViewProps {
 
 export function VpsView({
   vps,
+  agents,
+  secrets,
   avgPerAgentMb,
   runningCount,
+  savedRamMb,
+  sleepingCount,
+  totalTokensToday,
+  totalTokenLimit,
   onUpdateVps,
+  onUpdateAgentLimit,
+  onResetDailyTokens,
+  onAddSecret,
+  onToggleSecretAgent,
+  onDeleteSecret,
   onLoadDemo,
   onResetPrototype,
   onNotify,
@@ -296,6 +319,23 @@ export function VpsView({
           </div>
         </section>
       </div>
+
+      {/* Tahap 1: Mode Tidur Otomatis, Rem Biaya Token & Brankas Rahasia */}
+      <VaultBudgetSection
+        agents={agents}
+        secrets={secrets}
+        vps={vps}
+        savedRamMb={savedRamMb}
+        sleepingCount={sleepingCount}
+        totalTokensToday={totalTokensToday}
+        totalTokenLimit={totalTokenLimit}
+        onUpdateVps={onUpdateVps}
+        onUpdateAgentLimit={onUpdateAgentLimit}
+        onResetDailyTokens={onResetDailyTokens}
+        onAddSecret={onAddSecret}
+        onToggleSecretAgent={onToggleSecretAgent}
+        onDeleteSecret={onDeleteSecret}
+      />
 
       {/* Ready-to-copy blueprint for next step */}
       <section className="rounded-2xl border border-slate-200 bg-white overflow-hidden dark:border-[#252830] dark:bg-[#181A1F]">

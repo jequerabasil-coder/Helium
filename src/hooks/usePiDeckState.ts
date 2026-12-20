@@ -6,9 +6,17 @@ import {
   createDemoState,
   createInitialState,
 } from '../data/seed';
-import type { Agent, AgentTask, AppState, SessionNode, VpsSettings } from '../types';
+import type {
+  Agent,
+  AgentTask,
+  AppState,
+  Checkpoint,
+  SecretItem,
+  SessionNode,
+  VpsSettings,
+} from '../types';
 
-const STORAGE_KEY = 'pideck_prototype_state_v3';
+const STORAGE_KEY = 'pideck_prototype_state_v4';
 
 const FALLBACK_STYLES = ['berry', 'cobalt', 'sage', 'plum', 'amber', 'slate'] as const;
 const FALLBACK_SHAPES = ['circle', 'diamond', 'rounded'] as const;
@@ -35,8 +43,8 @@ const SCRIPTED_PROGRESS = [
     progress: 100,
     kind: 'done' as const,
     title: 'Task selesai tanpa error',
-    detail: 'Semua langkah verifikasi berhasil. Diff siap direview sebelum commit.',
-    stepLabel: 'Selesai · siap direview',
+    detail: 'Semua langkah verifikasi berhasil. Perubahan siap dicek atau dikembalikan.',
+    stepLabel: 'Selesai · titik aman tersimpan',
   },
 ];
 
@@ -44,17 +52,32 @@ function makeId(prefix: string): string {
   return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
 }
 
+function buildMaskedHint(raw: string): string {
+  const clean = raw.trim();
+  if (clean.length <= 6) return '••••••';
+  return `${clean.slice(0, 4)}••••••${clean.slice(-3)}`;
+}
+
+function generatePlanPoints(promptText: string, workspace: string): string[] {
+  const cleanPrompt =
+    promptText.length > 68 ? `${promptText.slice(0, 68).trim()}…` : promptText;
+  return [
+    `Baca file terkait di ${workspace} untuk mengerjakan: "${cleanPrompt}".`,
+    'Perkirakan dampak & buat titik aman (checkpoint) otomatis sebelum menyentuh file.',
+    'Kirim ringkasan perubahan untuk dicek di HP sebelum perintah berisiko dijalankan.',
+  ];
+}
+
 function loadState(): AppState {
   if (typeof window === 'undefined') return createInitialState();
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY);
     if (!raw) return createInitialState();
-    const parsed = JSON.parse(raw) as AppState;
+    const parsed = JSON.parse(raw) as Partial<AppState>;
     if (!Array.isArray(parsed.agents) || !Array.isArray(parsed.tasks) || !parsed.vps) {
       return createInitialState();
     }
     return {
-      ...parsed,
       agents: parsed.agents.map((ag, idx) => ({
         ...ag,
         avatarStyle: ag.avatarStyle ?? FALLBACK_STYLES[idx % FALLBACK_STYLES.length],
@@ -62,7 +85,21 @@ function loadState(): AppState {
         soulMd: ag.soulMd ?? DEFAULT_SOUL_TEMPLATE,
         agentsMd: ag.agentsMd ?? DEFAULT_AGENTS_TEMPLATE,
         memoryMd: ag.memoryMd ?? DEFAULT_MEMORY_TEMPLATE,
+        isSleeping: typeof ag.isSleeping === 'boolean' ? ag.isSleeping : false,
+        dailyTokenLimit: ag.dailyTokenLimit ?? 150_000,
+        tokensUsedToday: ag.tokensUsedToday ?? 0,
       })),
+      tasks: parsed.tasks.map((t) => ({
+        ...t,
+        checkpoints: Array.isArray(t.checkpoints) ? t.checkpoints : [],
+        requirePlanFirst: typeof t.requirePlanFirst === 'boolean' ? t.requirePlanFirst : true,
+        tokensUsed: typeof t.tokensUsed === 'number' ? t.tokensUsed : 0,
+      })),
+      secrets: Array.isArray(parsed.secrets) ? parsed.secrets : [],
+      vps: {
+        ...createInitialState().vps,
+        ...parsed.vps,
+      },
     };
   } catch {
     return createInitialState();
@@ -87,7 +124,7 @@ export function usePiDeckState() {
     try {
       window.localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
     } catch {
-      // Ignore quota errors
+      // Ignore storage quota issues
     }
   }, [state]);
 
@@ -100,24 +137,61 @@ export function usePiDeckState() {
     }
   }, [state.vps.theme]);
 
-  // Progressive simulation ticker for running tasks
+  // Progressive simulation ticker for running tasks + daily token cap brake
   useEffect(() => {
     const interval = window.setInterval(() => {
       setState((prev) => {
         const hasRunning = prev.tasks.some((t) => t.status === 'running');
         if (!hasRunning) return prev;
 
+        const tokenDeltaByAgent = new Map<string, number>();
+        const agentMap = new Map(prev.agents.map((a) => [a.id, a]));
         let changed = false;
+
         const nextTasks = prev.tasks.map((task): AgentTask => {
           if (task.status !== 'running') return task;
           changed = true;
 
+          const ag = agentMap.get(task.agentId);
+          const tokenStep = 1400;
+          const prevAdded = tokenDeltaByAgent.get(task.agentId) ?? 0;
+          const projectedToday = (ag?.tokensUsedToday ?? 0) + prevAdded + tokenStep;
+
+          // Daily budget brake (Rem Biaya Token)
+          if (prev.vps.budgetStopEnabled && ag && projectedToday >= ag.dailyTokenLimit) {
+            const branchNodes = task.nodes.filter((n) => n.branchId === task.activeBranchId);
+            const parentId = branchNodes[branchNodes.length - 1]?.id ?? null;
+            const now = Date.now();
+            return {
+              ...task,
+              status: 'paused',
+              currentStepLabel: 'Rem biaya aktif · batas harian token tercapai',
+              updatedAt: now,
+              nodes: [
+                ...task.nodes,
+                {
+                  id: makeId('nd'),
+                  branchId: task.activeBranchId,
+                  parentId,
+                  kind: 'note',
+                  title: 'Dijeda oleh Rem Biaya Token',
+                  detail: `Agent ${ag.name} mencapai batas harian. Naikkan batas atau reset di tab VPS untuk lanjut.`,
+                  timestamp: now,
+                },
+              ],
+            };
+          }
+
+          tokenDeltaByAgent.set(task.agentId, prevAdded + tokenStep);
+
           const nextDuration = task.durationSec + 6;
+          const nextTokens = task.tokensUsed + tokenStep;
           const shouldAdvance = nextDuration % 18 === 0;
           if (!shouldAdvance) {
             return {
               ...task,
               durationSec: nextDuration,
+              tokensUsed: nextTokens,
               progress: Math.min(95, task.progress + 3),
             };
           }
@@ -148,6 +222,7 @@ export function usePiDeckState() {
               currentStepLabel: stepDef.stepLabel,
               updatedAt: now,
               durationSec: nextDuration,
+              tokensUsed: nextTokens,
               scriptCursor: task.scriptCursor + 1,
               nodes: [...task.nodes, newNode],
               pendingApproval: {
@@ -178,11 +253,21 @@ export function usePiDeckState() {
               currentStepLabel: stepDef.stepLabel,
               updatedAt: now,
               durationSec: nextDuration,
+              tokensUsed: nextTokens,
               scriptCursor: task.scriptCursor + 1,
               nodes: [...task.nodes, newNode],
               pendingApproval: undefined,
             };
           }
+
+          // Save lightweight undo checkpoint before modifying diffs
+          const newCheckpoint: Checkpoint = {
+            id: makeId('cp'),
+            label: `Sebelum ${stepDef.title.toLowerCase()}`,
+            createdAt: now,
+            diffs: task.diffs,
+            summary: 'Titik aman otomatis sebelum perubahan baru diterapkan.',
+          };
 
           const newNode: SessionNode = {
             id: nodeId,
@@ -194,6 +279,7 @@ export function usePiDeckState() {
             diffStat: stepDef.diffStat,
             timestamp: now,
           };
+
           const updatedDiffs =
             task.diffs.length > 0
               ? task.diffs
@@ -217,13 +303,27 @@ export function usePiDeckState() {
             currentStepLabel: stepDef.stepLabel,
             updatedAt: now,
             durationSec: nextDuration,
+            tokensUsed: nextTokens,
             scriptCursor: task.scriptCursor + 1,
             nodes: [...task.nodes, newNode],
             diffs: updatedDiffs,
+            checkpoints: [...task.checkpoints, newCheckpoint].slice(-5),
           };
         });
 
-        return changed ? { ...prev, tasks: nextTasks } : prev;
+        if (!changed) return prev;
+
+        const nextAgents = prev.agents.map((ag) => {
+          const added = tokenDeltaByAgent.get(ag.id) ?? 0;
+          if (added === 0) return ag;
+          return {
+            ...ag,
+            isSleeping: false,
+            tokensUsedToday: ag.tokensUsedToday + added,
+          };
+        });
+
+        return { ...prev, agents: nextAgents, tasks: nextTasks };
       });
     }, 6000);
 
@@ -231,10 +331,17 @@ export function usePiDeckState() {
   }, []);
 
   const createTask = useCallback(
-    (agentId: string, promptText: string, startImmediately = true) => {
+    (
+      agentId: string,
+      promptText: string,
+      startImmediately = true,
+      requirePlanFirst?: boolean
+    ) => {
       const trimmed = promptText.trim();
       if (!trimmed) return null;
 
+      const ag = state.agents.find((a) => a.id === agentId);
+      const usePlan = requirePlanFirst ?? state.vps.defaultRequirePlan;
       const title =
         trimmed.length > 56 ? `${trimmed.slice(0, 56).trim()}…` : trimmed;
       const now = Date.now();
@@ -244,21 +351,31 @@ export function usePiDeckState() {
 
       const runningCount = state.tasks.filter((t) => t.status === 'running').length;
       const canRun = startImmediately && runningCount < state.vps.maxConcurrent;
-      const startedStatus: AgentTask['status'] = canRun ? 'running' : 'queued';
-      const noticeText = canRun
-        ? 'Agent mulai bekerja paralel'
-        : `Masuk antrean (batas paralel ${state.vps.maxConcurrent} agent)`;
+
+      let status: AgentTask['status'] = 'queued';
+      let label = 'Antre · menunggu slot atau klik Jalankan';
+      let noticeText = `Masuk antrean (batas paralel ${state.vps.maxConcurrent} agent)`;
+
+      if (usePlan) {
+        status = 'needs_plan';
+        label = 'Menunggu persetujuan rencana 3 poin';
+        noticeText = 'Agent menyiapkan rencana 3 poin dulu';
+      } else if (canRun) {
+        status = 'running';
+        label = 'Membaca konteks workspace…';
+        noticeText = ag?.isSleeping
+          ? `${ag.name} dibangunkan & mulai kerja`
+          : 'Agent mulai bekerja paralel';
+      }
 
       const newTask: AgentTask = {
         id: taskId,
         agentId,
         title,
         prompt: trimmed,
-        status: startedStatus,
-        progress: canRun ? 12 : 0,
-        currentStepLabel: canRun
-          ? 'Membaca konteks workspace…'
-          : 'Antre · menunggu slot atau klik Jalankan',
+        status,
+        progress: status === 'running' ? 12 : 0,
+        currentStepLabel: label,
         createdAt: now,
         updatedAt: now,
         activeBranchId: branchId,
@@ -274,16 +391,125 @@ export function usePiDeckState() {
             timestamp: now,
           },
         ],
+        pendingPlan: usePlan
+          ? generatePlanPoints(trimmed, ag?.workspace ?? '~/projects/app')
+          : undefined,
         diffs: [],
+        checkpoints: [],
+        requirePlanFirst: usePlan,
+        tokensUsed: usePlan ? 800 : 0,
         durationSec: 0,
         scriptCursor: 0,
       };
 
-      setState((prev) => ({ ...prev, tasks: [newTask, ...prev.tasks] }));
+      setState((prev) => ({
+        ...prev,
+        agents: prev.agents.map((item) =>
+          item.id === agentId
+            ? {
+                ...item,
+                isSleeping: false,
+                tokensUsedToday: item.tokensUsedToday + (usePlan ? 800 : 0),
+              }
+            : item
+        ),
+        tasks: [newTask, ...prev.tasks],
+      }));
+
       notify(noticeText);
       return taskId;
     },
+    [notify, state.agents, state.tasks, state.vps.defaultRequirePlan, state.vps.maxConcurrent]
+  );
+
+  const approvePlan = useCallback(
+    (taskId: string, editedNote?: string) => {
+      const target = state.tasks.find((t) => t.id === taskId);
+      if (!target || target.status !== 'needs_plan') return;
+      const now = Date.now();
+      const runningCount = state.tasks.filter((t) => t.status === 'running').length;
+      const canRun = runningCount < state.vps.maxConcurrent;
+
+      setState((prev) => ({
+        ...prev,
+        agents: prev.agents.map((ag) =>
+          ag.id === target.agentId ? { ...ag, isSleeping: false } : ag
+        ),
+        tasks: prev.tasks.map((task) => {
+          if (task.id !== taskId) return task;
+          const branchNodes = task.nodes.filter((n) => n.branchId === task.activeBranchId);
+          const parentId = branchNodes[branchNodes.length - 1]?.id ?? null;
+          return {
+            ...task,
+            status: canRun ? 'running' : 'queued',
+            progress: canRun ? 14 : 0,
+            currentStepLabel: canRun
+              ? 'Rencana disetujui · mulai mengerjakan…'
+              : 'Rencana disetujui · masuk antrean VPS',
+            updatedAt: now,
+            pendingPlan: undefined,
+            nodes: [
+              ...task.nodes,
+              {
+                id: makeId('nd'),
+                branchId: task.activeBranchId,
+                parentId,
+                kind: 'note',
+                title: editedNote?.trim()
+                  ? 'Rencana diubah & disetujui'
+                  : 'Rencana 3 poin disetujui',
+                detail:
+                  editedNote?.trim() ||
+                  'User menyetujui rencana kerja. Agent membuat titik aman lalu mulai.',
+                timestamp: now,
+              },
+            ],
+          };
+        }),
+      }));
+      notify(canRun ? 'Rencana disetujui · agent mulai kerja' : 'Rencana disetujui · masuk antrean');
+    },
     [notify, state.tasks, state.vps.maxConcurrent]
+  );
+
+  const restoreCheckpoint = useCallback(
+    (taskId: string, checkpointId: string) => {
+      const target = state.tasks.find((t) => t.id === taskId);
+      const cp = target?.checkpoints.find((c) => c.id === checkpointId);
+      if (!target || !cp) return;
+      const now = Date.now();
+
+      setState((prev) => ({
+        ...prev,
+        tasks: prev.tasks.map((task) => {
+          if (task.id !== taskId) return task;
+          const branchNodes = task.nodes.filter((n) => n.branchId === task.activeBranchId);
+          const parentId = branchNodes[branchNodes.length - 1]?.id ?? null;
+          return {
+            ...task,
+            status: 'paused',
+            currentStepLabel: `Dikembalikan ke: ${cp.label}`,
+            updatedAt: now,
+            pendingApproval: undefined,
+            diffs: cp.diffs,
+            nodes: [
+              ...task.nodes,
+              {
+                id: makeId('nd'),
+                branchId: task.activeBranchId,
+                parentId,
+                kind: 'note',
+                title: 'Perubahan dikembalikan (Undo 1-Tap)',
+                detail: `File dikembalikan ke titik aman "${cp.label}". Tidak perlu buka SSH.`,
+                timestamp: now,
+              },
+            ],
+          };
+        }),
+      }));
+      notify('File dikembalikan ke titik aman');
+    },
+    [notify, state.tasks]
   );
 
   const approveTask = useCallback(
@@ -398,6 +624,9 @@ export function usePiDeckState() {
         }
         setState((prev) => ({
           ...prev,
+          agents: prev.agents.map((ag) =>
+            ag.id === target.agentId ? { ...ag, isSleeping: false } : ag
+          ),
           tasks: prev.tasks.map((task) =>
             task.id === taskId
               ? {
@@ -421,8 +650,12 @@ export function usePiDeckState() {
       const trimmed = instruction.trim();
       if (!trimmed) return;
       const now = Date.now();
+      const target = state.tasks.find((t) => t.id === taskId);
       setState((prev) => ({
         ...prev,
+        agents: prev.agents.map((ag) =>
+          target && ag.id === target.agentId ? { ...ag, isSleeping: false } : ag
+        ),
         tasks: prev.tasks.map((task) => {
           if (task.id !== taskId) return task;
           const branchNodes = task.nodes.filter((n) => n.branchId === task.activeBranchId);
@@ -432,7 +665,7 @@ export function usePiDeckState() {
             branchId: task.activeBranchId,
             parentId,
             kind: 'prompt',
-            title: 'Instruksi lanjutan',
+            title: 'Pesan lanjutan',
             detail: trimmed,
             timestamp: now,
           };
@@ -440,17 +673,18 @@ export function usePiDeckState() {
             ...task,
             status: 'running',
             progress: task.status === 'done' ? 35 : task.progress,
-            currentStepLabel: 'Memproses instruksi lanjutan…',
+            currentStepLabel: 'Memproses pesan lanjutan…',
             updatedAt: now,
             pendingApproval: undefined,
+            pendingPlan: undefined,
             scriptCursor: task.status === 'done' ? 1 : task.scriptCursor,
             nodes: [...task.nodes, followNode],
           };
         }),
       }));
-      notify('Instruksi dikirim ke agent');
+      notify('Pesan dikirim ke agent');
     },
-    [notify]
+    [notify, state.tasks]
   );
 
   const forkFromNode = useCallback(
@@ -467,9 +701,11 @@ export function usePiDeckState() {
 
       setState((prev) => ({
         ...prev,
+        agents: prev.agents.map((ag) =>
+          ag.id === target.agentId ? { ...ag, isSleeping: false } : ag
+        ),
         tasks: prev.tasks.map((task) => {
           if (task.id !== taskId) return task;
-
           const promptNode: SessionNode = {
             id: makeId('nd'),
             branchId: newBranchId,
@@ -479,7 +715,6 @@ export function usePiDeckState() {
             detail: trimmed,
             timestamp: now,
           };
-
           return {
             ...task,
             activeBranchId: newBranchId,
@@ -497,6 +732,7 @@ export function usePiDeckState() {
             progress: 40,
             currentStepLabel: `Mencoba ${branchLabel}…`,
             pendingApproval: undefined,
+            pendingPlan: undefined,
             updatedAt: now,
             scriptCursor: 0,
           };
@@ -529,8 +765,17 @@ export function usePiDeckState() {
   );
 
   const addAgent = useCallback(
-    (agent: Omit<Agent, 'id'>) => {
-      const newAgent: Agent = { ...agent, id: makeId('ag') };
+    (
+      agent: Omit<Agent, 'id' | 'isSleeping' | 'dailyTokenLimit' | 'tokensUsedToday'> &
+        Partial<Pick<Agent, 'isSleeping' | 'dailyTokenLimit' | 'tokensUsedToday'>>
+    ) => {
+      const newAgent: Agent = {
+        ...agent,
+        id: makeId('ag'),
+        isSleeping: agent.isSleeping ?? false,
+        dailyTokenLimit: agent.dailyTokenLimit ?? 150_000,
+        tokensUsedToday: agent.tokensUsedToday ?? 0,
+      };
       setState((prev) => ({
         ...prev,
         agents: [...prev.agents, newAgent],
@@ -540,6 +785,123 @@ export function usePiDeckState() {
     },
     [notify]
   );
+
+  const updateAgent = useCallback(
+    (agentId: string, patch: Partial<Omit<Agent, 'id'>>, message?: string) => {
+      setState((prev) => ({
+        ...prev,
+        agents: prev.agents.map((a) => (a.id === agentId ? { ...a, ...patch } : a)),
+      }));
+      if (message) notify(message);
+    },
+    [notify]
+  );
+
+  const toggleAgentSleep = useCallback(
+    (agentId: string) => {
+      const target = state.agents.find((a) => a.id === agentId);
+      if (!target) return;
+      const nextSleep = !target.isSleeping;
+      setState((prev) => ({
+        ...prev,
+        agents: prev.agents.map((a) =>
+          a.id === agentId ? { ...a, isSleeping: nextSleep } : a
+        ),
+        tasks: nextSleep
+          ? prev.tasks.map((t) =>
+              t.agentId === agentId && t.status === 'running'
+                ? {
+                    ...t,
+                    status: 'paused',
+                    currentStepLabel: 'Agent ditidurkan untuk menghemat RAM',
+                  }
+                : t
+            )
+          : prev.tasks,
+      }));
+      notify(
+        nextSleep
+          ? `${target.name} ditidurkan (hemat ~${target.ramMb} MB RAM)`
+          : `${target.name} bangun & siap kerja`
+      );
+    },
+    [notify, state.agents]
+  );
+
+  const toggleAgentEnabled = useCallback((agentId: string) => {
+    setState((prev) => ({
+      ...prev,
+      agents: prev.agents.map((a) =>
+        a.id === agentId ? { ...a, enabled: !a.enabled } : a
+      ),
+    }));
+  }, []);
+
+  const updateAgentModel = useCallback(
+    (agentId: string, model: string) => {
+      setState((prev) => ({
+        ...prev,
+        agents: prev.agents.map((a) => (a.id === agentId ? { ...a, model } : a)),
+      }));
+      notify(`Model diubah ke ${model}`);
+    },
+    [notify]
+  );
+
+  const addSecret = useCallback(
+    (keyName: string, rawValue: string, allowedAgentIds: string[]) => {
+      const normalized = keyName.trim().toUpperCase().replace(/[^A-Z0-9_]/g, '_');
+      if (!normalized || !rawValue.trim()) return;
+      const item: SecretItem = {
+        id: makeId('sec'),
+        keyName: normalized,
+        maskedHint: buildMaskedHint(rawValue),
+        allowedAgentIds,
+        updatedAt: Date.now(),
+      };
+      setState((prev) => ({
+        ...prev,
+        secrets: [item, ...prev.secrets],
+      }));
+      notify(`${normalized} disimpan di Brankas (tersembunyi)`);
+    },
+    [notify]
+  );
+
+  const toggleSecretAgent = useCallback((secretId: string, agentId: string) => {
+    setState((prev) => ({
+      ...prev,
+      secrets: prev.secrets.map((s) => {
+        if (s.id !== secretId) return s;
+        const exists = s.allowedAgentIds.includes(agentId);
+        return {
+          ...s,
+          allowedAgentIds: exists
+            ? s.allowedAgentIds.filter((id) => id !== agentId)
+            : [...s.allowedAgentIds, agentId],
+        };
+      }),
+    }));
+  }, []);
+
+  const deleteSecret = useCallback(
+    (secretId: string) => {
+      setState((prev) => ({
+        ...prev,
+        secrets: prev.secrets.filter((s) => s.id !== secretId),
+      }));
+      notify('Kunci dihapus dari Brankas');
+    },
+    [notify]
+  );
+
+  const resetDailyTokens = useCallback(() => {
+    setState((prev) => ({
+      ...prev,
+      agents: prev.agents.map((ag) => ({ ...ag, tokensUsedToday: 0 })),
+    }));
+    notify('Hitungan token hari ini direset');
+  }, [notify]);
 
   const connectVps = useCallback(
     (pairingCode: string, apiProvider: string) => {
@@ -574,37 +936,6 @@ export function usePiDeckState() {
     notify('4 contoh agent demo dimuat');
   }, [notify]);
 
-  const updateAgent = useCallback(
-    (agentId: string, patch: Partial<Omit<Agent, 'id'>>, message?: string) => {
-      setState((prev) => ({
-        ...prev,
-        agents: prev.agents.map((a) => (a.id === agentId ? { ...a, ...patch } : a)),
-      }));
-      if (message) notify(message);
-    },
-    [notify]
-  );
-
-  const toggleAgentEnabled = useCallback((agentId: string) => {
-    setState((prev) => ({
-      ...prev,
-      agents: prev.agents.map((a) =>
-        a.id === agentId ? { ...a, enabled: !a.enabled } : a
-      ),
-    }));
-  }, []);
-
-  const updateAgentModel = useCallback(
-    (agentId: string, model: string) => {
-      setState((prev) => ({
-        ...prev,
-        agents: prev.agents.map((a) => (a.id === agentId ? { ...a, model } : a)),
-      }));
-      notify(`Model diubah ke ${model}`);
-    },
-    [notify]
-  );
-
   const updateVps = useCallback((patch: Partial<VpsSettings>) => {
     setState((prev) => ({
       ...prev,
@@ -624,33 +955,44 @@ export function usePiDeckState() {
   const metrics = useMemo(() => {
     const running = state.tasks.filter((t) => t.status === 'running');
     const approvals = state.tasks.filter((t) => t.status === 'needs_approval');
+    const plans = state.tasks.filter((t) => t.status === 'needs_plan');
     const queued = state.tasks.filter((t) => t.status === 'queued');
     const paused = state.tasks.filter((t) => t.status === 'paused');
     const done = state.tasks.filter((t) => t.status === 'done');
 
     const agentMap = new Map(state.agents.map((a) => [a.id, a]));
-    const activeRamMb = running.reduce(
-      (sum, t) => sum + (agentMap.get(t.agentId)?.ramMb ?? 380),
-      0
-    );
-    const waitingRamMb = approvals.reduce(
-      (sum, t) => sum + Math.round((agentMap.get(t.agentId)?.ramMb ?? 380) * 0.45),
-      0
-    );
+    const activeRamMb = running.reduce((sum, t) => {
+      const ag = agentMap.get(t.agentId);
+      return sum + (ag?.isSleeping ? 0 : ag?.ramMb ?? 380);
+    }, 0);
+    const waitingRamMb = approvals.reduce((sum, t) => {
+      const ag = agentMap.get(t.agentId);
+      return sum + (ag?.isSleeping ? 0 : Math.round((ag?.ramMb ?? 380) * 0.45));
+    }, 0);
+    const sleepingAgents = state.agents.filter((a) => a.isSleeping);
+    const savedRamMb = sleepingAgents.reduce((sum, a) => sum + a.ramMb, 0);
     const usedRamMb = state.vps.osOverheadMb + activeRamMb + waitingRamMb;
     const avgPerAgentMb =
       state.agents.length > 0
         ? Math.round(state.agents.reduce((s, a) => s + a.ramMb, 0) / state.agents.length)
         : 400;
+    const totalTokensToday = state.agents.reduce((s, a) => s + a.tokensUsedToday, 0);
+    const totalTokenLimit = state.agents.reduce((s, a) => s + a.dailyTokenLimit, 0);
 
     return {
       runningCount: running.length,
       approvalsCount: approvals.length,
+      plansCount: plans.length,
+      inboxCount: approvals.length + plans.length,
       queuedCount: queued.length,
       pausedCount: paused.length,
       doneCount: done.length,
       usedRamMb,
+      savedRamMb,
+      sleepingCount: sleepingAgents.length,
       avgPerAgentMb,
+      totalTokensToday,
+      totalTokenLimit,
     };
   }, [state]);
 
@@ -659,6 +1001,8 @@ export function usePiDeckState() {
     metrics,
     toast,
     createTask,
+    approvePlan,
+    restoreCheckpoint,
     approveTask,
     rejectTask,
     toggleTaskRun,
@@ -668,8 +1012,13 @@ export function usePiDeckState() {
     deleteTask,
     addAgent,
     updateAgent,
+    toggleAgentSleep,
     toggleAgentEnabled,
     updateAgentModel,
+    addSecret,
+    toggleSecretAgent,
+    deleteSecret,
+    resetDailyTokens,
     updateVps,
     connectVps,
     startWithoutVps,

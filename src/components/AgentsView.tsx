@@ -4,12 +4,14 @@ import {
   Check,
   FileText,
   ImagePlus,
+  MoonStar,
   Play,
   Plus,
   Trash2,
   Upload,
   X,
 } from 'lucide-react';
+import { formatTokens } from '../utils/format';
 import {
   AGENT_RECIPES,
   DEFAULT_AGENTS_TEMPLATE,
@@ -29,6 +31,7 @@ interface AgentsViewProps {
   onAddAgent: (agent: Omit<Agent, 'id'>) => void;
   onUpdateAgent: (agentId: string, patch: Partial<Omit<Agent, 'id'>>, message?: string) => void;
   onToggleEnabled: (agentId: string) => void;
+  onToggleSleep: (agentId: string) => void;
   onUpdateModel: (agentId: string, model: string) => void;
   onLaunchForAgent: (agentId: string) => void;
   onOpenFiles: (agentId: string) => void;
@@ -43,6 +46,7 @@ export function AgentsView({
   onAddAgent,
   onUpdateAgent,
   onToggleEnabled,
+  onToggleSleep,
   onUpdateModel,
   onLaunchForAgent,
   onOpenFiles,
@@ -145,6 +149,9 @@ export function AgentsView({
         memoryMd: parsed.memoryMd || DEFAULT_MEMORY_TEMPLATE,
         avatarStyle: parsed.avatarStyle || 'cobalt',
         avatarShape: parsed.avatarShape || 'circle',
+        isSleeping: false,
+        dailyTokenLimit: typeof parsed.dailyTokenLimit === 'number' ? parsed.dailyTokenLimit : 150_000,
+        tokensUsedToday: 0,
       });
     } catch {
       onNotify('Gagal membaca file kartu agent (.json).');
@@ -173,6 +180,9 @@ export function AgentsView({
       avatarUrl,
       avatarStyle,
       avatarShape,
+      isSleeping: false,
+      dailyTokenLimit: 150_000,
+      tokensUsedToday: 0,
     });
     setName('');
     setRole('');
@@ -583,9 +593,13 @@ export function AgentsView({
                       ) : (
                         <>
                           <div className="flex flex-wrap items-center gap-1.5 text-xs text-slate-500 dark:text-[#8E929C]">
-                            <span>{ag.enabled ? 'Aktif' : 'Nonaktif'}</span>
+                            <span>
+                              {!ag.enabled ? 'Nonaktif' : ag.isSleeping ? 'Tidur' : 'Aktif'}
+                            </span>
                             <span aria-hidden="true">·</span>
-                            <span className="tabular-nums">~{ag.ramMb} MB</span>
+                            <span className="tabular-nums">
+                              {ag.isSleeping ? '0 MB' : `~${ag.ramMb} MB`}
+                            </span>
                             <span aria-hidden="true">·</span>
                             <span className="tabular-nums">{activeCount}/{totalCount} task</span>
                           </div>
@@ -594,6 +608,9 @@ export function AgentsView({
                           </h2>
                           <p className="truncate text-sm text-slate-600 dark:text-[#9CA0AA]">
                             {ag.role}
+                          </p>
+                          <p className="mt-1 font-mono text-[11px] tabular-nums text-slate-500 dark:text-[#7F838D]">
+                            Token hari ini: {formatTokens(ag.tokensUsedToday)} / {formatTokens(ag.dailyTokenLimit)}
                           </p>
                         </>
                       )}
@@ -620,6 +637,14 @@ export function AgentsView({
                   >
                     <FileText className="h-3.5 w-3.5" aria-hidden="true" />
                     SOUL.md & Aturan
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onToggleSleep(ag.id)}
+                    className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg bg-slate-100 px-2.5 text-xs font-medium text-slate-700 hover:bg-slate-200 dark:bg-[#23262E] dark:text-[#D3D6DD] dark:hover:bg-[#2D313B]"
+                  >
+                    <MoonStar className="h-3.5 w-3.5" aria-hidden="true" />
+                    {ag.isSleeping ? 'Bangunkan' : 'Tidurkan'}
                   </button>
                   <button
                     type="button"

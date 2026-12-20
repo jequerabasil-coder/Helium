@@ -15,14 +15,18 @@ interface BoardViewProps {
   metrics: {
     runningCount: number;
     approvalsCount: number;
+    plansCount: number;
+    inboxCount: number;
     queuedCount: number;
     pausedCount: number;
     doneCount: number;
     usedRamMb: number;
+    savedRamMb: number;
   };
   selectedTaskId: string | null;
   onSelectTask: (taskId: string) => void;
   onApprove: (taskId: string) => void;
+  onApprovePlan: (taskId: string) => void;
   onReject: (taskId: string) => void;
   onToggleRun: (taskId: string) => void;
   onOpenNewTask: (agentId?: string) => void;
@@ -37,6 +41,7 @@ export function BoardView({
   selectedTaskId,
   onSelectTask,
   onApprove,
+  onApprovePlan,
   onReject,
   onToggleRun,
   onOpenNewTask,
@@ -73,6 +78,9 @@ export function BoardView({
         if (!match) return false;
       }
       if (filter === 'all') return true;
+      if (filter === 'needs_approval') {
+        return t.status === 'needs_approval' || t.status === 'needs_plan';
+      }
       if (filter === 'queued') return t.status === 'queued' || t.status === 'paused';
       return t.status === filter;
     });
@@ -82,9 +90,11 @@ export function BoardView({
     () => [
       {
         key: 'needs_approval',
-        title: 'Butuh Izin',
-        items: filteredTasks.filter((t) => t.status === 'needs_approval'),
-        emptyText: 'Tidak ada perintah menunggu izin.',
+        title: 'Izin & Rencana',
+        items: filteredTasks.filter(
+          (t) => t.status === 'needs_approval' || t.status === 'needs_plan'
+        ),
+        emptyText: 'Tidak ada perintah atau rencana menunggu.',
       },
       {
         key: 'running',
@@ -110,7 +120,7 @@ export function BoardView({
 
   const filterButtons: { key: MobileFilter; label: string; count: number }[] = [
     { key: 'all', label: 'Semua', count: tasks.length },
-    { key: 'needs_approval', label: 'Izin', count: metrics.approvalsCount },
+    { key: 'needs_approval', label: 'Izin', count: metrics.inboxCount },
     { key: 'running', label: 'Jalan', count: metrics.runningCount },
     { key: 'queued', label: 'Antre', count: metrics.queuedCount + metrics.pausedCount },
     { key: 'done', label: 'Selesai', count: metrics.doneCount },
@@ -183,6 +193,19 @@ export function BoardView({
                 </button>
               </div>
 
+              {task.status === 'needs_plan' && (
+                <div className="ml-[68px] mr-2 mb-2.5">
+                  <button
+                    type="button"
+                    onClick={() => onApprovePlan(task.id)}
+                    className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-blue-600 px-3.5 text-xs font-medium text-white hover:bg-blue-500 active:scale-[0.98]"
+                  >
+                    <Check className="h-3.5 w-3.5" aria-hidden="true" />
+                    Setujui Rencana 3 Poin
+                  </button>
+                </div>
+              )}
+
               {task.status === 'needs_approval' && (
                 <div className="ml-[68px] mr-2 mb-2.5 flex items-center gap-2">
                   <button
@@ -219,7 +242,8 @@ export function BoardView({
             Agents
           </h1>
           <p className="mt-1 text-sm text-slate-500 dark:text-[#8E929C]">
-            {vps.vcpu} vCPU · RAM {formatRamGb(metrics.usedRamMb)} / {formatRamGb(vps.ramTotalMb)} ({ramPercent}%) · maks {vps.maxConcurrent} jalan bareng
+            {vps.vcpu} vCPU · RAM {formatRamGb(metrics.usedRamMb)} / {formatRamGb(vps.ramTotalMb)} ({ramPercent}%)
+            {metrics.savedRamMb > 0 ? ` · hemat ${metrics.savedRamMb} MB` : ''}
           </p>
         </div>
 
@@ -280,12 +304,12 @@ export function BoardView({
           <p className="text-[11px] font-medium text-slate-500 dark:text-[#8E929C]">Izin</p>
           <p
             className={`mt-0.5 text-xl font-semibold tabular-nums ${
-              metrics.approvalsCount > 0
+              metrics.inboxCount > 0
                 ? 'text-amber-600 dark:text-amber-400'
                 : 'text-slate-900 dark:text-[#F5F5F7]'
             }`}
           >
-            {metrics.approvalsCount}
+            {metrics.inboxCount}
           </p>
         </button>
         <div>
@@ -409,6 +433,7 @@ export function BoardView({
                 selected={selectedTaskId === task.id}
                 onSelect={onSelectTask}
                 onApprove={onApprove}
+                onApprovePlan={onApprovePlan}
                 onReject={onReject}
                 onToggleRun={onToggleRun}
               />
@@ -448,6 +473,7 @@ export function BoardView({
                         selected={selectedTaskId === task.id}
                         onSelect={onSelectTask}
                         onApprove={onApprove}
+                        onApprovePlan={onApprovePlan}
                         onReject={onReject}
                         onToggleRun={onToggleRun}
                       />
